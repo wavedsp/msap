@@ -2177,4 +2177,76 @@ std::string wavFormatError(const std::filesystem::path& path, const core::WaveIn
     return {};
 }
 
+/*****************************************************************************
+ * parseTimePosition
+ *
+ * WinSap ParseTimePosition: reads hh:mm:ss.mmm, mm:ss.mmm or seconds. A field
+ * of 60 or more past the first is refused rather than carried over, so a
+ * mistyped field is reported instead of silently moving the position.
+ *
+ *****************************************************************************/
+std::optional<double> parseTimePosition(const std::string& text)
+{
+    auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    auto isSpace = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+
+    size_t p = 0;
+    while (p < text.size() && isSpace(text[p])) {
+        ++p;
+    }
+
+    double fields[3] = {};
+    int count = 0;
+    bool hasFraction = false;
+    for (;;) {
+        if (count == 3) {
+            return std::nullopt;
+        }
+        double value = 0.0;
+        bool digits = false;
+        while (p < text.size() && isDigit(text[p])) {
+            value = value * 10.0 + (text[p] - '0');
+            digits = true;
+            ++p;
+        }
+        if (p < text.size() && text[p] == '.') {
+            ++p;
+            double scale = 0.1;
+            while (p < text.size() && isDigit(text[p])) {
+                value += (text[p] - '0') * scale;
+                scale *= 0.1;
+                digits = true;
+                ++p;
+            }
+            hasFraction = true;
+        }
+        if (!digits) {
+            return std::nullopt;
+        }
+        fields[count++] = value;
+        if (p >= text.size() || text[p] != ':') {
+            break;
+        }
+        if (hasFraction) {
+            return std::nullopt;
+        }
+        ++p;
+    }
+    while (p < text.size() && isSpace(text[p])) {
+        ++p;
+    }
+    if (p != text.size()) {
+        return std::nullopt;
+    }
+
+    double total = 0.0;
+    for (int i = 0; i < count; ++i) {
+        if (i > 0 && fields[i] >= 60.0) {
+            return std::nullopt;
+        }
+        total = total * 60.0 + fields[i];
+    }
+    return total;
+}
+
 } // namespace msap

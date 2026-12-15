@@ -99,6 +99,11 @@ struct TrackOpenOptions {
 std::optional<core::WaveInfo> probeWavFile(const std::filesystem::path& path);
 std::string wavFormatError(const std::filesystem::path& path, const core::WaveInfo& info);
 
+// A time position typed as hh:mm:ss.mmm or shortened: "5.35" is 5.35 s,
+// "2:5.45" is 2 min 5.45 s. Only the last field may have a fraction and every
+// field after the first must stay below 60. Returns the time in seconds.
+std::optional<double> parseTimePosition(const std::string& text);
+
 class Track {
 public:
     Track() = default;

@@ -38,6 +38,12 @@ shortcut key and settings, adapted from WinSap's Help
 Topics for the Mac (⌘ keys, two-finger click, Finder). Inside it ⌘F searches
 and ⌘W or Escape closes it. MSap > About MSap shows the version.
 
+Hovering a waveform reads `(sample, amplitude)  00:00:01.234` in the status
+bar; the time is from the start of the file, at the rate of the panel's frame
+line. Up/Down > Goto Time Position (⌘T / ⇧⌘T) starts the panel at the frame
+holding a time, entered as `hh:mm:ss.mmm` or shortened: `5.35` is 5.35 s and
+`2:5.45` is 00:02:05.450.
+
 ## Stereo files and playback
 
 - WAV files may be mono or stereo, in 8-bit unsigned, 16, 24 or 32-bit

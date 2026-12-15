@@ -1350,6 +1350,32 @@ void testStereoLimitsFrameRange(const std::filesystem::path& directory)
     require(panel.totalFrameCount() == 100, "closing the stereo file restores the mono range");
 }
 
+/*****************************************************************************
+ * testParseTimePosition
+ *
+ * Goto Time Position accepts the shortened forms WinSap does and refuses a
+ * field that would otherwise carry over into the next one.
+ *
+ *****************************************************************************/
+void testParseTimePosition()
+{
+    auto near = [](std::optional<double> value, double expected) {
+        return value.has_value() && std::fabs(*value - expected) < 1e-9;
+    };
+    require(near(msap::parseTimePosition("5.35"), 5.35), "seconds only");
+    require(near(msap::parseTimePosition(" 2:5.45 "), 125.45), "minutes and seconds");
+    require(near(msap::parseTimePosition("1:02:05.450"), 3725.45), "full form");
+    require(near(msap::parseTimePosition("90"), 90.0), "the first field may exceed 59");
+    require(near(msap::parseTimePosition(".5"), 0.5), "a bare fraction");
+    require(!msap::parseTimePosition("").has_value(), "empty text");
+    require(!msap::parseTimePosition("1:60").has_value(), "seconds of 60 are refused");
+    require(!msap::parseTimePosition("1.5:30").has_value(), "only the last field has a fraction");
+    require(!msap::parseTimePosition("1:2:3:4").has_value(), "at most three fields");
+    require(!msap::parseTimePosition("1:").has_value(), "an empty field");
+    require(!msap::parseTimePosition("-5").has_value(), "a negative time");
+    require(!msap::parseTimePosition("5s").has_value(), "trailing text");
+}
+
 } // namespace
 
 /*****************************************************************************
@@ -1391,6 +1417,7 @@ int main()
         testMalformedRiffTerminates(directory);
         testMarkedAreaHasData(directory);
         testStereoLimitsFrameRange(directory);
+        testParseTimePosition();
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
         std::filesystem::remove_all(directory, error);

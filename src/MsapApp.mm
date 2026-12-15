@@ -164,8 +164,10 @@ NSString* MsapHelpMarkup()
            @"↑ / ↓\tOne screen back or forward\n"
            @"Page Up / Page Down (fn ↑ / fn ↓)\tBack or forward by the frame skip\n"
            @"Home / End (fn ← / fn →)\tStart or end of the longest file\n"
-           @"The **Up** and **Down** menus set each panel's Frame Length, Goto Frame, Number of Frames (the frames "
-           @"on screen), amplitude Limit and Page Numbers.\n"
+           @"The **Up** and **Down** menus set each panel's Frame Length, Goto Frame, Goto Time Position, Number of "
+           @"Frames (the frames on screen), amplitude Limit and Page Numbers.\n"
+           @"Goto Time Position takes hh:mm:ss.mmm or a shorter form: 5.35 is 5.35 s and 2:5.45 is 00:02:05.450. "
+           @"Like the times on the panel's frame line, it uses the sampling rate of the panel's first open audio file.\n"
            @"## Marking and saving\n"
            @"Right-click a waveform twice to mark a range; right-click a third time to clear it. On a trackpad, "
            @"click with two fingers. **File ▸ Save as** (F2) writes the marked range of the first file in the upper "
@@ -183,8 +185,9 @@ NSString* MsapHelpMarkup()
            @"A spectrum view of 1024 samples or fewer is a line spectrum, level against frequency. Raising Number "
            @"of Frames lengthens the analysis window for finer frequency detail. A longer view becomes a "
            @"spectrogram, frequency against time, with a mark shown as white lines at its edges.\n"
-           @"The status bar reads (sample, amplitude) on a waveform, (Hz, dB) on a spectrum and (time, Hz) on a "
-           @"spectrogram. The contrast and colour map are remembered for the next start.\n"
+           @"The status bar reads (sample, amplitude) and the time from the start of the file on a waveform, "
+           @"(Hz, dB) on a spectrum and (time, Hz) on a spectrogram. The contrast and colour map are remembered "
+           @"for the next start.\n"
            @"## Shortcut keys\n"
            @"### Files\n"
            @"F3\tOpen Up\n"
@@ -202,6 +205,7 @@ NSString* MsapHelpMarkup()
            @"### Panels\n"
            @"⌘F / ⇧⌘F\tFrame length, upper / lower panel\n"
            @"⌘G / ⇧⌘G\tGoto frame, upper / lower panel\n"
+           @"⌘T / ⇧⌘T\tGoto time position, upper / lower panel\n"
            @"⌘N / ⇧⌘N\tNumber of frames, upper / lower panel\n"
            @"### View\n"
            @"⌘F7\tZoom in\n"
@@ -1933,8 +1937,12 @@ bool panelHasParameterText(const msap::Panel& source) noexcept
         text = [NSString stringWithFormat:@" (%@, %ld Hz)",
                                           formatTime(*sample, hoverRate), std::lround(up * topHz)];
     } else {
-        text = [NSString stringWithFormat:@" (%lld, %d)",
-                                          static_cast<long long>(xCoord), yCoord];
+        // Sample index against amplitude, then the time from the start of the
+        // file at the rate the frame information line uses.
+        text = [NSString stringWithFormat:@" (%lld, %d)  %@",
+                                          static_cast<long long>(xCoord), yCoord,
+                                          formatTime(*sample, panelSampleRate(
+                                                                  panel, self.document->rawSampleRate))];
     }
     self.document->coordinateText = [text UTF8String];
     [self notifyStatus];
@@ -1966,9 +1974,11 @@ bool panelHasParameterText(const msap::Panel& source) noexcept
 
 @implementation MsapStatusBarView
 
-// Right hand edges of the fixed panes, as in WinSap's {190, 290, 390, 490,
-// 590, -1}. The last pane stretches to the window edge.
-static const CGFloat kStatusPaneEdges[5] = {190.0, 290.0, 390.0, 490.0, 590.0};
+// Right hand edges of the fixed panes, as in WinSap's {250, 350, 450, 550,
+// 650, -1}. The last pane stretches to the window edge. The coordinate pane
+// holds the longest readout, a waveform one with its time:
+// " (123456789, -2147483648)  12:34:56.789".
+static const CGFloat kStatusPaneEdges[5] = {250.0, 350.0, 450.0, 550.0, 650.0};
 static const NSInteger kStatusPaneCount = 6;
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -2653,7 +2663,8 @@ static NSString* functionKey(unichar key)
     // act on, exactly as in the WinSap resource.
     //
     // macOS has no Alt mnemonic walk. The three frequently used frame dialogs
-    // use Command shortcuts, with Shift selecting the down panel.
+    // use Command shortcuts, with Shift selecting the down panel; so does Goto
+    // Time Position.
     for (bool upper : {true, false}) {
         NSMenuItem* barItem = [[NSMenuItem alloc] init];
         [menubar addItem:barItem];
@@ -2664,6 +2675,9 @@ static NSString* functionKey(unichar key)
         addItemTo(menu, @"Goto Frame",
                   upper ? @selector(onUpGotoFrame:) : @selector(onDownGotoFrame:),
                   self, @"g", upper ? cmd : shiftCmd);
+        addItemTo(menu, @"Goto Time Position",
+                  upper ? @selector(onUpGotoTime:) : @selector(onDownGotoTime:),
+                  self, @"t", upper ? cmd : shiftCmd);
         addItemTo(menu, @"Number of Frames",
                   upper ? @selector(onUpNumberOfFrames:) : @selector(onDownNumberOfFrames:),
                   self, @"n", upper ? cmd : shiftCmd);
@@ -3641,6 +3655,65 @@ static BOOL parseCount(NSString* text, size_t* value, NSString** error)
                    }];
 }
 
+/*****************************************************************************
+ * promptGotoTime
+ *
+ * WinSap GoToTimePosition: starts the panel at the frame holding a typed
+ * time. The time uses the same rate as the frame information line.
+ *
+ *****************************************************************************/
+- (void)promptGotoTime:(BOOL)upper
+{
+    msap::Panel& panel = [self panelFor:upper];
+    if (panel.openTrackCount() == 0U || panel.frameLength() == 0U) {
+        return;
+    }
+    const unsigned int rate = panelSampleRate(panel, self.document->rawSampleRate);
+    [self showInputWithTitle:[NSString stringWithFormat:@"%@ goto time position",
+                                                        upper ? @"Upper" : @"Down"]
+                      prompt:[NSString stringWithFormat:@"Enter time position at %u Hz "
+                                                        @"(hh:mm:ss.mmm, e.g. 5.35 or 2:05.45):",
+                                                        rate]
+                     initial:formatTime(static_cast<long long>(panel.frameBegin() * panel.frameLength()),
+                                        rate)
+                   validator:^NSString*(NSString* text) {
+                     const std::optional<double> seconds =
+                         msap::parseTimePosition([text UTF8String] ?: "");
+                     if (!seconds.has_value()) {
+                         return @"Enter a time as hh:mm:ss.mmm, mm:ss.mmm or seconds, "
+                                @"e.g. 1:02:05.450, 2:5.45 or 5.35.";
+                     }
+                     msap::Panel& target = [self panelFor:upper];
+                     const size_t frameLength = target.frameLength();
+                     const double sample = std::round(*seconds * static_cast<double>(rate));
+                     const double frame = std::floor(sample / static_cast<double>(frameLength));
+                     // Capped well inside size_t; gotoFrame clamps it to the file anyway.
+                     const size_t requested = static_cast<size_t>(std::min(frame, 1.0e15));
+                     std::string message;
+                     if (!target.gotoFrame(requested, message)) {
+                         return [NSString stringWithUTF8String:message.c_str()];
+                     }
+                     if (self.document->lockStartFrame && upper &&
+                         self.document->lowerPanel.openTrackCount() != 0U) {
+                         std::string ignored;
+                         self.document->lowerPanel.setFrameBegin(
+                             self.document->upperPanel.frameBegin(), ignored);
+                     }
+                     const size_t actual = target.frameBegin();
+                     NSString* wanted = formatTime(static_cast<long long>(sample), rate);
+                     NSString* start =
+                         formatTime(static_cast<long long>(actual * frameLength), rate);
+                     [self setStatus:requested == actual
+                                         ? [NSString stringWithFormat:@"Go to %@: frame %zu starts at %@.",
+                                                                      wanted, actual, start]
+                                         : [NSString stringWithFormat:@"Time %@ (frame %zu) adjusted to frame %zu, "
+                                                                      @"starting at %@, to fit the file.",
+                                                                      wanted, requested, actual, start]];
+                     [self redraw];
+                     return (NSString*)nil;
+                   }];
+}
+
 - (void)promptVisibleFrames:(BOOL)upper
 {
     msap::Panel& panel = [self panelFor:upper];
@@ -3778,6 +3851,16 @@ static BOOL parseCount(NSString* text, size_t* value, NSString** error)
 {
     (void)sender;
     [self promptGotoFrame:NO];
+}
+- (void)onUpGotoTime:(id)sender
+{
+    (void)sender;
+    [self promptGotoTime:YES];
+}
+- (void)onDownGotoTime:(id)sender
+{
+    (void)sender;
+    [self promptGotoTime:NO];
 }
 - (void)onUpNumberOfFrames:(id)sender
 {
